@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Customer Care Socket</title>
+    <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+    <style>
+      body {
+        font-family: Arial;
+        margin: 20px;
+      }
+      #controls,
+      #msgSection {
+        display: none;
+        margin-top: 10px;
+      }
+      .status {
+        color: #666;
+        font-style: italic;
+        margin: 5px 0;
+      }
+      .msg {
+        display: block; /* Make messages appear line by line */
+        clear: both; /* Prevent side-by-side overlap */
+        padding: 8px 12px;
+        border-radius: 15px;
+        margin: 5px;
+        max-width: 70%;
+        word-wrap: break-word;
+      }
+
+      .me {
+        background: #cfe3ff;
+        float: right; /* Align your messages to right */
+        text-align: right;
+      }
+
+      .other {
+        background: #d9ffd9;
+        float: left; /* Align others' messages to left */
+        text-align: left;
+      }
+
+      #log {
+        border: 1px solid #ccc;
+        padding: 10px;
+        height: 300px;
+        overflow-y: auto;
+        background: #fafafa;
+        display: flex;
+        flex-direction: column;
+      }
+
+      .stateTag {
+        display: inline-block;
+        padding: 3px 8px;
+        border-radius: 5px;
+        margin: 2px;
+        color: white;
+        font-size: 13px;
+      }
+      .started {
+        background: green;
+      }
+      .paused {
+        background: orange;
+      }
+      .ended {
+        background: red;
+      }
+    </style>
+  </head>
+  <body>
+    <h2>Customer Care Session</h2>
+
+    <div id="joinSection">
+      <label>Session ID:</label><br />
+      <input id="sessionId" /><br /><br />
+
+      <label>User ID:</label><br />
+      <input id="userId" /><br /><br />
+
+      <label>Role:</label><br />
+      <select id="role">
+        <option value="customer">Customer</option>
+        <option value="executive">Executive</option></select
+      ><br /><br />
+
+      <button id="joinBtn">Join Session</button>
+    </div>
+
+    <div id="controls">
+      <button id="startBtn">Start</button>
+      <button id="pauseBtn">Pause</button>
+      <button id="resumeBtn">Resume</button>
+      <button id="endBtn">End</button>
+    </div>
+
+    <div id="msgSection">
+      <input
+        id="msgInput"
+        placeholder="Type your message..."
+        style="width: 70%"
+      />
+      <button id="sendBtn">Send</button>
+    </div>
+
+    <h3>Logs</h3>
+    <div id="log"></div>
+
+    <script>
+      let socket;
+      let sessionState = "idle";
+      let userId, sessionId;
+
+      function log(msg, css = "status") {
+        const div = document.createElement("div");
+        div.className = css;
+        div.innerHTML = msg;
+        document.getElementById("log").appendChild(div);
+        document.getElementById("log").scrollTop =
+          document.getElementById("log").scrollHeight;
+      }
+
+      function updateButtons() {
+        document.getElementById("startBtn").disabled = sessionState !== "idle";
+        document.getElementById("pauseBtn").disabled =
+          sessionState !== "started";
+        document.getElementById("resumeBtn").disabled =
+          sessionState !== "paused";
+        document.getElementById("endBtn").disabled = sessionState === "ended";
+
+        document.getElementById("msgInput").disabled =
+          sessionState !== "started";
+        document.getElementById("sendBtn").disabled =
+          sessionState !== "started";
+      }
+
+      document.getElementById("joinBtn").onclick = () => {
+        sessionId = document.getElementById("sessionId").value.trim();
+        userId = document.getElementById("userId").value.trim();
+        const role = document.getElementById("role").value;
+
+        if (!sessionId || !userId) {
+          alert("Fill all fields");
+          return;
+        }
+
+        socket = io("http://localhost:3000");
+
+        socket.emit("join_session", { sessionId, userId, role });
+
+        document.getElementById("joinSection").style.display = "none";
+        document.getElementById("controls").style.display = "block";
+        document.getElementById("msgSection").style.display = "block";
+
+        socket.on("session_state", (session) => {
+          sessionState = session.state;
+          log(
+            `<span class="stateTag ${session.state}">Session ${session.state}</span>`
+          );
+          updateButtons();
+        });
+
+        socket.on("participant_joined", ({ userId: user }) => {
+          log(`<b>${user}</b> joined the session`);
+        });
+
+        socket.on("chat_message", ({ userId: from, message }) => {
+          const css = from === userId ? "msg me" : "msg other";
+          log(`<b>${from}</b>: ${message}`, css);
+        });
+
+        socket.on("action_error", ({ code, message }) => {
+          log(`❌ Error: ${message} (code: ${code})`);
+        });
+
+        socket.on("session_ended", ({ endedBy }) => {
+          sessionState = "ended";
+          log(
+            `<span class="stateTag ended">Session ended by ${endedBy}</span>`
+          );
+          updateButtons();
+        });
+      };
+
+      document.getElementById("startBtn").onclick = () =>
+        socket.emit("start_session", { sessionId, userId });
+      document.getElementById("pauseBtn").onclick = () =>
+        socket.emit("pause_session", { sessionId, userId });
+      document.getElementById("resumeBtn").onclick = () =>
+        socket.emit("resume_session", { sessionId, userId });
+      document.getElementById("endBtn").onclick = () =>
+        socket.emit("end_session", { sessionId, userId });
+
+      document.getElementById("sendBtn").onclick = () => {
+        const msg = document.getElementById("msgInput").value.trim();
+        if (!msg) return;
+        document.getElementById("msgInput").value = "";
+        if (sessionState !== "started") {
+          log("Cannot send messages while paused or ended");
+          return;
+        }
+        socket.emit("send_message", { sessionId, userId, message: msg });
+      };
+    </script>
+  </body>
+</html>
